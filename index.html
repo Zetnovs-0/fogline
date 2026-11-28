@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#0b0c0a" />
+  <title>FOGLINE // UAV Operations</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090a08'/%3E%3Cpath d='M6 22 L16 8 L26 22 Z' fill='none' stroke='%23d7a44c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene" aria-label="3D battlefield"></canvas>
+
+    <div id="atmosphere" aria-hidden="true">
+      <div class="sky-haze"></div>
+      <div class="grain"></div>
+      <div class="scanlines"></div>
+      <div class="vignette"></div>
+    </div>
+
+    <div id="loading">
+      <div class="load-mark">FOGLINE</div>
+      <div class="load-bar"><span></span></div>
+      <div class="load-text">ESTABLISHING FEED...</div>
+    </div>
+
+    <div id="fatal" class="hidden">
+      <h1>FEED FAILURE</h1>
+      <p id="fatal-message">The browser could not start WebGL.</p>
+      <p class="muted">Use a current Chromium, Firefox or Safari build with hardware acceleration enabled.</p>
+    </div>
+
+    <!-- ============================== FLIGHT HUD ============================== -->
+    <div id="flight-ui" class="hidden">
+      <header class="hud-top">
+        <div class="hud-brand">
+          <span class="live-dot"></span>
+          <span class="brand-main">FOGLINE</span>
+          <span class="brand-sub">UAV FEED / K-17</span>
+        </div>
+        <div class="hud-top-center">
+          <span class="hud-label">SORTIE TIME</span>
+          <strong id="sortie-clock">00:00</strong>
+          <span class="hud-sep"></span>
+          <span id="hud-threat">THREAT 1.0</span>
+        </div>
+        <div class="hud-top-right">
+          <div class="hud-credit"><span>CONTRACT</span><strong id="hud-credits">0 ₽</strong></div>
+          <button id="btn-pause" class="icon-btn" title="Pause (Esc)">II</button>
+        </div>
+      </header>
+
+      <div id="compass" aria-hidden="true">
+        <div class="compass-window"><div class="compass-strip" id="compass-strip"></div><i class="compass-caret"></i></div>
+      </div>
+
+      <div class="hud-left">
+        <div class="signal-block">
+          <span class="hud-label">LINK</span>
+          <div class="signal-bars" id="signal-bars"><i></i><i></i><i></i><i></i><i></i></div>
+          <span id="link-value">100%</span>
+        </div>
+        <div class="threat-block">
+          <span class="hud-label">SECTOR</span>
+          <span class="hud-value">K-17 / EASTERN FRONT</span>
+        </div>
+        <div class="alt-block">
+          <span class="hud-label">AIRFRAME</span>
+          <span class="hud-value" id="hud-drone-name">КУБ-БЛА</span>
+        </div>
+      </div>
+
+      <div id="reticle">
+        <div class="reticle-corner tl"></div>
+        <div class="reticle-corner tr"></div>
+        <div class="reticle-corner bl"></div>
+        <div class="reticle-corner br"></div>
+        <i class="ret-dot"></i>
+        <span class="ret-tick t"></span><span class="ret-tick r"></span><span class="ret-tick b"></span><span class="ret-tick l"></span>
+        <span id="reticle-caption">FLIGHT VECTOR</span>
+      </div>
+
+      <div id="markers" aria-hidden="true"></div>
+      <div id="impact-marker" class="hidden"><i></i><i></i><span id="impact-dist">000 M</span></div>
+
+      <aside id="target-panel" class="hidden">
+        <div class="tp-kicker"><span id="tp-type">INFRASTRUCTURE</span><span id="tp-distance">000 M</span></div>
+        <h2 id="tp-name">TARGET</h2>
+        <div class="tp-hp"><span id="tp-hpbar"></span></div>
+        <p id="tp-note">Target description</p>
+        <div id="tp-action" class="hidden">SPACE — FIRE MISSION</div>
+      </aside>
+
+      <div id="warnings">
+        <div id="warning-missile" class="warning hidden"><b>MISSILE INBOUND</b><span>PRESS X — FLARES</span></div>
+        <div id="warning-lock" class="warning hidden"><b>SAM LOCK</b><div class="lock-meter"><span></span></div></div>
+        <div id="warning-aa" class="warning hidden"><b>AAA FIRE</b><span>BREAK ALTITUDE</span></div>
+        <div id="warning-low" class="warning hidden"><b>TERRAIN</b><span>PULL UP</span></div>
+        <div id="warning-abort" class="warning hidden"><b>ABORT</b><span>RETURNING TO CONTROL</span></div>
+      </div>
+
+      <div class="hud-bottom">
+        <section class="minimap-panel">
+          <div class="minimap-head"><span>TACTICAL MAP</span><span>N ↑</span></div>
+          <canvas id="minimap" width="440" height="440"></canvas>
+          <div class="minimap-foot"><span class="legend enemy"></span>HOSTILE <span class="legend friend"></span>UAV <span class="legend dead"></span>DESTROYED</div>
+        </section>
+
+        <section class="telemetry">
+          <div class="tele-row">
+            <div class="tele-cell"><span>SPD</span><strong id="tele-speed">0</strong><em>KM/H</em></div>
+            <div class="tele-cell"><span>ALT</span><strong id="tele-alt">0</strong><em>M AGL</em></div>
+            <div class="tele-cell"><span>HDG</span><strong id="tele-hdg">000</strong><em>°</em></div>
+            <div class="tele-cell"><span>VERT</span><strong id="tele-vert">0</strong><em>M/S</em></div>
+          </div>
+          <div class="status-row">
+            <div class="status-item"><span>PWR</span><div class="bar"><b id="bar-power"></b></div><em id="val-power">100%</em></div>
+            <div class="status-item"><span>HULL</span><div class="bar hull"><b id="bar-hull"></b></div><em id="val-hull">100%</em></div>
+          </div>
+        </section>
+
+        <section class="loadout-panel">
+          <div class="loadout-head"><span>LOADOUT</span><span id="camera-mode">CHASE · 1×</span></div>
+          <div class="loadout-main">
+            <strong id="loadout-title">HE-FRAG</strong>
+            <span id="loadout-value">1 × WARHEAD</span>
+          </div>
+          <div class="loadout-row">
+            <span class="counter">FLARES <b id="flare-count">2</b></span>
+            <span class="counter">ARTY <b id="arty-count">—</b></span>
+            <span class="key">X</span>
+          </div>
+        </section>
+      </div>
+
+      <div class="control-hint">
+        <span><b>A / D</b> YAW</span>
+        <span><b>W / S</b> PITCH</span>
+        <span><b>SHIFT / CTRL</b> THROTTLE</span>
+        <span><b>F</b> VIEW</span>
+        <span><b>X</b> FLARES</span>
+        <span><b>ESC</b> PAUSE</span>
+      </div>
+
+      <div id="flight-hint" class="hidden">
+        <div class="hint-kicker">CONTROL LINK ACTIVE</div>
+        <p id="flight-hint-text">Push the nose toward a target. Impact fuses the warhead.</p>
+      </div>
+
+      <div id="notices"></div>
+      <div id="objective-line"><span id="objective-text">STRIKE ENEMY INFRASTRUCTURE / PERSONNEL</span></div>
+      <div id="damage-flash"></div>
+      <div id="static-overlay"></div>
+      <div id="fpv-frame"></div>
+    </div>
+
+    <!-- ============================== HANGAR ============================== -->
+    <main id="hangar" class="screen">
+      <div class="hangar-grid"></div>
+      <header class="hangar-header">
+        <div class="logo-lockup">
+          <div class="logo-title">FOGLINE</div>
+          <div class="logo-sub">RUSSIAN UAV GROUP<br><span>SECTOR K-17 / EASTERN FRONT</span></div>
+        </div>
+        <div class="hangar-stats">
+          <div><span>AVAILABLE</span><strong id="hangar-cash">2,600 ₽</strong></div>
+          <div><span>SORTIES</span><strong id="hangar-sorties">0</strong></div>
+          <div><span>THREAT</span><strong id="hangar-threat">×1.00</strong></div>
+          <button id="btn-audio" class="text-btn" title="Toggle audio">AUDIO ON</button>
+        </div>
+      </header>
+
+      <section class="briefing-panel panel">
+        <div class="panel-kicker">MISSION BRIEF / 07:40</div>
+        <h1>THE FOG<br>BELONGS<br>TO NO ONE.</h1>
+        <p class="brief-lead">You are a Russian UAV operator. Your airframe is above the treeline. The enemy holds the roads, fuel and eyes in the sky.</p>
+        <div class="brief-objectives">
+          <div><i>01</i><span>Destroy command, logistics and air-defence assets.</span></div>
+          <div><i>02</i><span>Protect the airframe. Gun crews are radar-cued.</span></div>
+          <div><i>03</i><span>Bank the contract. Unlock heavier airframes.</span></div>
+        </div>
+        <div class="brief-threat">
+          <div><span>THREAT LEVEL</span><b id="brief-threat-label">ELEVATED</b></div>
+          <div class="threat-track"><i id="threat-fill"></i></div>
+          <p id="threat-copy">MANPADS and ZU-23 teams are active. Keep below the cloud deck and use terrain.</p>
+        </div>
+        <div class="scenario-note">FICTIONAL COMBAT SIMULATION · NO CIVILIANS PRESENT</div>
+      </section>
+
+      <section class="preview-panel">
+        <div class="preview-frame">
+          <div class="preview-corners"><i></i><i></i><i></i><i></i></div>
+          <div class="preview-grid"></div>
+          <canvas id="hangar-canvas"></canvas>
+          <div class="preview-crosshair"><span></span><span></span></div>
+          <div class="preview-readout">
+            <span id="preview-index">AIRFRAME 01 / 05</span>
+            <span>CLASS // UNMANNED STRIKE</span>
+          </div>
+          <div class="preview-name">
+            <span id="preview-name">КУБ-БЛА</span>
+            <em id="preview-latin">KUB-BLA</em>
+          </div>
+          <div class="preview-scale"><i></i><span>1:18</span></div>
+        </div>
+        <div class="preview-footer">
+          <span id="preview-maker">ZALA AERO</span>
+          <span id="preview-role">LOITERING MUNITION</span>
+        </div>
+      </section>
+
+      <aside class="spec-panel panel">
+        <div class="panel-kicker">TECHNICAL DOSSIER</div>
+        <div class="spec-role" id="spec-role">Loitering munition</div>
+        <p class="spec-desc" id="spec-desc">Cheap, quiet flying wing.</p>
+        <div class="spec-bars">
+          <div class="spec-row"><span>SPEED</span><div class="spec-track"><i id="spec-speed"></i></div><em id="spec-speed-val">97</em></div>
+          <div class="spec-row"><span>ENDURANCE</span><div class="spec-track"><i id="spec-endurance"></i></div><em id="spec-endurance-val">5:00</em></div>
+          <div class="spec-row"><span>WARHEAD</span><div class="spec-track"><i id="spec-warhead"></i></div><em id="spec-warhead-val">3 KG</em></div>
+          <div class="spec-row"><span>AGILITY</span><div class="spec-track"><i id="spec-agility"></i></div><em id="spec-agility-val">1.00</em></div>
+          <div class="spec-row"><span>OPTICS</span><div class="spec-track"><i id="spec-optics"></i></div><em id="spec-optics-val">1.4×</em></div>
+        </div>
+        <div class="ability"><span>SYSTEM</span><strong id="spec-ability">LIGHT STRIKE</strong></div>
+        <div class="spec-price"><span>ACQUISITION</span><strong id="spec-price">ISSUED</strong></div>
+        <button id="btn-action" class="outline-btn">EQUIPPED</button>
+        <div class="controls-mini">
+          <span><b>A</b><b>D</b> YAW</span>
+          <span><b>W</b><b>S</b> PITCH</span>
+          <span><b>F</b> VIEW</span>
+          <span><b>SPACE</b> FIRE MISSION (ORLAN)</span>
+        </div>
+      </aside>
+
+      <section class="hangar-bottom">
+        <div class="drone-rail-head">
+          <span>AIRFRAME INVENTORY</span>
+          <span>SELECT AN AIRFRAME</span>
+        </div>
+        <div id="drone-cards" class="drone-cards"></div>
+        <div class="launch-row">
+          <div class="launch-note">
+            <span id="launch-ready">AIRFRAME READY</span>
+            <p id="launch-sub">The catapult is charged. Feed will switch to the drone after launch.</p>
+          </div>
+          <button id="launch-btn" class="launch-btn"><span>LAUNCH</span><em>CATAPULT 01</em></button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============================== LAUNCH ============================== -->
+    <div id="launch-sequence" class="hidden">
+      <div class="launch-sequence-grid"></div>
+      <div class="ls-corner ls-tl"></div><div class="ls-corner ls-tr"></div>
+      <div class="ls-corner ls-bl"></div><div class="ls-corner ls-br"></div>
+      <div class="launch-sequence-inner">
+        <div class="ls-kicker">CATAPULT 01 // RAIL CLEAR</div>
+        <div id="ls-count">3</div>
+        <div class="ls-label">CATAPULT RELEASE</div>
+        <div class="ls-bar"><span id="ls-bar-fill"></span></div>
+        <div id="ls-sub" class="ls-sub">FEED HANDOVER / AIRFRAME ON RAIL</div>
+      </div>
+    </div>
+
+    <!-- ============================== PAUSE ============================== -->
+    <div id="pause" class="overlay hidden">
+      <div class="overlay-panel pause-panel">
+        <div class="panel-kicker">LINK SUSPENDED</div>
+        <h2>PAUSED</h2>
+        <p class="muted">The airframe is holding its current vector. The battlefield is frozen.</p>
+        <div class="pause-actions">
+          <button id="btn-resume" class="launch-btn"><span>RESUME FEED</span><em>ESC</em></button>
+          <button id="btn-mute-pause" class="outline-btn">AUDIO ON</button>
+          <button id="btn-abort" class="danger-btn">END SORTIE / RETURN</button>
+        </div>
+        <div class="pause-controls">
+          <div><b>A / D</b><span>YAW</span></div>
+          <div><b>W / S</b><span>PITCH</span></div>
+          <div><b>SHIFT / CTRL</b><span>THROTTLE</span></div>
+          <div><b>F</b><span>CHASE / OPTIC</span></div>
+          <div><b>X</b><span>FLARES</span></div>
+          <div><b>SPACE</b><span>ARTILLERY DESIGNATE</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================== DEBRIEF ============================== -->
+    <div id="debrief" class="overlay hidden">
+      <div class="overlay-panel debrief-panel">
+        <div class="debrief-side">
+          <div class="panel-kicker" id="debrief-kicker">SORTIE COMPLETE</div>
+          <h2 id="debrief-title">FEED<br>TERMINATED</h2>
+          <p id="debrief-reason">The airframe impacted the target.</p>
+          <div class="debrief-stamp">K-17<br><span>AFTER ACTION</span></div>
+        </div>
+        <div class="debrief-main">
+          <div class="debrief-stats">
+            <div><span>TIME ALOFT</span><strong id="db-time">00:00</strong></div>
+            <div><span>TARGETS</span><strong id="db-targets">0</strong></div>
+            <div><span>ACCURACY</span><strong id="db-accuracy">—</strong></div>
+            <div><span>EARNINGS</span><strong id="db-earned">0 ₽</strong></div>
+          </div>
+          <div class="debris-list" id="db-list"></div>
+          <div class="balance-line"><span>NEW CONTRACT BALANCE</span><strong id="db-balance">0 ₽</strong></div>
+          <div class="unlock-line hidden" id="db-unlock">NEW AIRFRAME AVAILABLE IN HANGAR</div>
+          <button id="btn-hangar" class="launch-btn"><span>RETURN TO HANGAR</span><em>REARM / REBUILD</em></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast-root" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
