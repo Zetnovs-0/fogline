@@ -4,7 +4,8 @@ import {
   clamp, damp, makeRNG, mergeGeometries, roadCenterX, smoothstep, terrainHeight, wrapAngle,
 } from './utils.js';
 import {
-  addBox, addGrassInstances, addMesh, addTreeInstances, createAmmoDump, createApartmentRuin,
+  addBox, addGrassInstances, addMesh, addTreeInstances, addShrubInstances, addDeadwoodInstances,
+  addContactShadows, createAmmoDump, createApartmentRuin,
   createBaseCamp, createBMP, createBridge, createChurch, createDroneModel, createFuelDepot,
   createHQ, createManpads, createRadar, createRuinHouse, createSoldier, createSupplyPoint,
   createTank, createTruck, createUtilityPole, createWarehouse, createZu23, createWreckCar,
@@ -84,7 +85,7 @@ function addFenceLine(scene, mats, x1, z1, x2, z2, rng) {
   return group;
 }
 
-function makeSky(scene) {
+function makeSky(scene, weather) {
   const geo = new THREE.SphereGeometry(1600, 32, 18);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -92,11 +93,12 @@ function makeSky(scene) {
     fog: false,
     uniforms: {
       uTime: { value: 0 },
-      uTop: { value: new THREE.Color(0x4c5352) },
-      uHorizon: { value: new THREE.Color(0xb0aa96) },
-      uSmoke: { value: new THREE.Color(0x5c5a50) },
-      uSun: { value: new THREE.Color(0xd9bd93) },
-      uSunDir: { value: new THREE.Vector3(-0.55, 0.18, -0.82).normalize() },
+      uTop: { value: new THREE.Color(weather.skyTop) },
+      uHorizon: { value: new THREE.Color(weather.skyHorizon) },
+      uSmoke: { value: new THREE.Color(weather.skySmoke) },
+      uSun: { value: new THREE.Color(weather.skySun) },
+      uSunDir: { value: new THREE.Vector3(...weather.sunDir).normalize() },
+      uCloud: { value: weather.cloudAmount },
     },
     vertexShader: /* glsl */`
       varying vec3 vDir;
@@ -113,6 +115,7 @@ function makeSky(scene) {
       uniform vec3 uSmoke;
       uniform vec3 uSun;
       uniform vec3 uSunDir;
+      uniform float uCloud;
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
       }
@@ -132,7 +135,7 @@ function makeSky(scene) {
         vec2 skyUv = dir.xz / max(0.18, h + 0.18);
         float clouds = noise(skyUv * 1.6 + vec2(uTime * 0.0015, uTime * 0.0007));
         clouds = smoothstep(0.46, 0.75, clouds) * smoothstep(0.0, 0.25, h);
-        col = mix(col, uSmoke, clouds * 0.30);
+        col = mix(col, uSmoke, clouds * uCloud);
         float sun = pow(max(dot(dir, uSunDir), 0.0), 11.0);
         col += uSun * sun * 0.20;
         float band = sin((h * 48.0) + clouds * 3.0) * 0.002;
@@ -165,12 +168,13 @@ function addCylinderProp(scene, mats, x, z, rng) {
 }
 
 export class World {
-  constructor(scene, mats, textures, fx, audio) {
+  constructor(scene, mats, textures, fx, audio, weather) {
     this.scene = scene;
     this.mats = mats;
     this.textures = textures;
     this.fx = fx;
     this.audio = audio;
+    this.weather = weather;
     this.targets = [];
     this.targetById = new Map();
     this.radarAlive = true;
@@ -189,21 +193,23 @@ export class World {
 
   build() {
     const scene = this.scene;
-    scene.fog = new THREE.FogExp2(WORLD.fogColor, WORLD.fogDensity);
-    scene.background = new THREE.Color(WORLD.fogColor);
-    this.sky = makeSky(scene);
+    const w = this.weather;
+    scene.fog = new THREE.FogExp2(w.fogColor, w.fogDensity);
+    scene.background = new THREE.Color(w.fogColor);
+    this.sky = makeSky(scene, w);
     this.sky.position.copy(this.basePos);
 
-    const ambient = new THREE.AmbientLight(0x8f9487, 1.05);
+    const ambient = new THREE.AmbientLight(w.ambientColor, w.ambientIntensity);
     scene.add(ambient);
-    const hemi = new THREE.HemisphereLight(0xcfd1c5, 0x514c3e, 2.05);
+    const hemi = new THREE.HemisphereLight(w.hemiSky, w.hemiGround, w.hemiIntensity);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xeadec7, 2.3);
-    sun.position.set(-420, 260, -300);
+    const sun = new THREE.DirectionalLight(w.sunColor, w.sunIntensity);
+    sun.position.set(w.sunDir[0] * 700, w.sunDir[1] * 700, w.sunDir[2] * 700);
     scene.add(sun);
-    const fill = new THREE.DirectionalLight(0x8a9285, 0.95);
+    const fill = new THREE.DirectionalLight(w.fillColor, w.fillIntensity);
     fill.position.set(280, 90, 420);
     scene.add(fill);
+    this.lights = { ambient, hemi, sun, fill };
 
     this.buildTerrain();
     this.buildRoads();
@@ -218,6 +224,7 @@ export class World {
   }
 
   buildTerrain() {
+    const w = this.weather;
     const size = WORLD.size;
     const segments = 180;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
@@ -244,32 +251,60 @@ export class World {
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       map: this.textures.ground,
       vertexColors: true,
-      color: 0xc9c0a6,
-      roughness: 1,
-      metalness: 0,
+      color: w.groundTint,
+      roughness: w.groundRoughness,
+      metalness: w.groundMetalness,
     }));
     mesh.frustumCulled = false;
     this.scene.add(mesh);
     this.terrain = mesh;
 
-    // Scorched, low-lying mist cards break up the horizon.
-    const mistMat = new THREE.MeshBasicMaterial({
-      map: this.textures.smoke,
-      color: 0x9c9a8b,
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: true,
-    });
-    const mistGeo = new THREE.PlaneGeometry(300, 88);
-    for (let i = 0; i < 7; i++) {
-      const m = new THREE.Mesh(mistGeo, mistMat);
-      const angle = (i / 7) * TAU;
-      m.position.set(Math.cos(angle) * 760, 20 + (i % 3) * 9, Math.sin(angle) * 760);
-      m.rotation.y = angle + Math.PI / 2;
-      m.renderOrder = 2;
-      this.scene.add(m);
+    if (w.snowCover > 0) {
+      const snow = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        map: this.textures.snowGround,
+        color: 0xf4f8f8,
+        roughness: 0.92,
+        metalness: 0.01,
+        transparent: true,
+        opacity: w.snowCover,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }));
+      snow.frustumCulled = false;
+      snow.renderOrder = 1;
+      this.scene.add(snow);
+      this.snowCover = snow;
+    }
+
+    if (w.precipitation === 'rain') {
+      const puddleGeo = new THREE.CircleGeometry(1, 18);
+      puddleGeo.rotateX(-Math.PI / 2);
+      const puddleMat = new THREE.MeshStandardMaterial({
+        color: 0x25302f,
+        roughness: 0.16,
+        metalness: 0.55,
+        transparent: true,
+        opacity: 0.8,
+      });
+      const puddles = new THREE.InstancedMesh(puddleGeo, puddleMat, 26);
+      const d = new THREE.Object3D();
+      const prng = makeRNG(0x41a17);
+      for (let i = 0; i < 26; i++) {
+        const x = prng.range(-700, 700);
+        const z = prng.range(-700, 600);
+        const s = prng.range(2, 9);
+        d.position.set(x, terrainHeight(x, z) + 0.09, z);
+        d.scale.set(s, 1, s * prng.range(0.5, 1.1));
+        d.rotation.y = prng.range(0, TAU);
+        d.updateMatrix();
+        puddles.setMatrixAt(i, d.matrix);
+      }
+      puddles.instanceMatrix.needsUpdate = true;
+      puddles.frustumCulled = false;
+      this.scene.add(puddles);
+      this.puddles = puddles;
     }
   }
 
@@ -684,13 +719,14 @@ export class World {
   buildVegetation() {
     const rng = makeRNG(0x71ee55);
     const placements = [];
+    const shrubs = [];
     const treeAt = (x, z, scale = 1) => {
-      if (Math.abs(x) > WORLD.half - 30 || Math.abs(z) > WORLD.half - 30) return;
-      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 250) return;
-      if (Math.abs(z - (-492)) < 26 && Math.abs(x) < 580) return;
-      if (Math.abs(x - roadCenterX(z)) < 11 && z > -950 && z < 870) return;
+      if (Math.abs(x) > WORLD.half - 26 || Math.abs(z) > WORLD.half - 26) return;
+      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 150) return;
+      if (Math.abs(z - (-492)) < 24 && Math.abs(x) < 580) return;
+      if (Math.abs(x - roadCenterX(z)) < 9.5 && z > -950 && z < 870) return;
       const dx = x - 470, dz = z + 320;
-      if (dx * dx + dz * dz < 260 * 260) return;
+      if (dx * dx + dz * dz < 190 * 190) return;
       for (const def of TARGETS) {
         if (Math.hypot(x - def.pos[0], z - def.pos[1]) < def.radius + 7) return;
       }
@@ -700,54 +736,137 @@ export class World {
       const y = terrainHeight(x, z);
       placements.push({ x, y, z, rot: rng.range(0, TAU), scale });
     };
-    for (let i = 0; i < 390; i++) {
+    const shrubAt = (x, z, scale = 1) => {
+      if (Math.abs(x) > WORLD.half - 18 || Math.abs(z) > WORLD.half - 18) return;
+      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 78) return;
+      if (Math.abs(x - roadCenterX(z)) < 6.2 && z > -950 && z < 870) return;
+      for (const def of TARGETS) {
+        if (Math.hypot(x - def.pos[0], z - def.pos[1]) < def.radius + 2) return;
+      }
+      for (const ex of this.sceneryExclusions) {
+        if (Math.hypot(x - ex.x, z - ex.z) < ex.r * 0.62) return;
+      }
+      shrubs.push({ x, y: terrainHeight(x, z), z, rot: rng.range(0, TAU), scale });
+    };
+
+    // Scattered stands, then dense treelines and copses.
+    for (let i = 0; i < 880; i++) {
       const x = rng.range(-1000, 1000);
       const z = rng.range(-1000, 900);
-      treeAt(x, z, rng.range(0.72, 1.32));
+      treeAt(x, z, rng.range(0.68, 1.38));
     }
-    // dense, ragged tree lines
-    for (let i = 0; i < 130; i++) {
-      const x = -900 + i * 14 + rng.range(-7, 7);
-      treeAt(x, -706 + rng.range(-28, 28), rng.range(0.72, 1.2));
+    for (let i = 0; i < 190; i++) {
+      const x = -930 + i * 9.8 + rng.range(-5, 5);
+      treeAt(x, -706 + rng.range(-32, 32), rng.range(0.7, 1.22));
     }
-    for (let i = 0; i < 80; i++) {
-      const z = -300 + i * 15 + rng.range(-7, 7);
-      treeAt(-780 + rng.range(-30, 30), z, rng.range(0.7, 1.1));
+    for (let i = 0; i < 135; i++) {
+      const z = -340 + i * 9.4 + rng.range(-5, 5);
+      treeAt(-785 + rng.range(-34, 34), z, rng.range(0.68, 1.12));
     }
-    for (let i = 0; i < 65; i++) {
-      const z = 360 + i * 8 + rng.range(-4, 4);
-      treeAt(602 + rng.range(-22, 22), z, rng.range(0.7, 1.15));
+    for (let i = 0; i < 110; i++) {
+      const z = 320 + i * 6.1 + rng.range(-4, 4);
+      treeAt(615 + rng.range(-28, 28), z, rng.range(0.68, 1.18));
     }
-    // a few surviving groves in the centre of the sector
-    for (const [cx, cz, n, r] of [[-560, 60, 34, 70], [240, 160, 26, 55], [430, -80, 24, 48], [-680, -470, 30, 80], [650, 560, 26, 65]]) {
+    for (let i = 0; i < 125; i++) {
+      const x = -880 + i * 14 + rng.range(-6, 6);
+      treeAt(x, 760 + rng.range(-34, 34), rng.range(0.7, 1.16));
+    }
+    // ring of dead forest at the edge of the sector
+    for (let i = 0; i < 240; i++) {
+      const a = rng.range(0, TAU);
+      const rr = rng.range(900, 990);
+      treeAt(Math.cos(a) * rr, Math.sin(a) * rr, rng.range(0.7, 1.2));
+    }
+    const groves = [
+      [-560, 60, 62, 95], [240, 160, 54, 80], [430, -80, 46, 64], [-680, -470, 58, 105],
+      [650, 560, 52, 86], [-205, 455, 44, 88], [520, 380, 46, 76], [-520, -100, 48, 78],
+      [170, -755, 42, 70], [-315, 300, 38, 62], [760, -120, 36, 58], [-845, 220, 36, 58],
+    ];
+    for (const [cx, cz, n, r] of groves) {
       for (let i = 0; i < n; i++) {
-        const a = rng.range(0, Math.PI * 2);
+        const a = rng.range(0, TAU);
         const rr = Math.sqrt(rng.next()) * r;
-        treeAt(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, rng.range(0.72, 1.18));
+        treeAt(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, rng.range(0.68, 1.26));
       }
     }
+    this.treePlacements = placements;
     this.trees = addTreeInstances(this.scene, this.mats, this.textures, placements, 0xaa7711);
-    // dry grass, low and decomposed
+
+    // Bare scrub fills the fields and hedgerows between them.
+    for (let i = 0; i < 1900; i++) {
+      shrubAt(rng.range(-1010, 1010), rng.range(-1010, 920), rng.range(0.32, 1.05));
+    }
+    const hedgeLines = [
+      [-900, 320, -560, 360], [-430, 440, -80, 460], [230, 390, 610, 350],
+      [-420, -75, -95, -60], [310, -125, 680, -105], [-730, -315, -470, -290],
+      [105, -660, 470, -650], [530, 90, 850, 110], [-925, -570, -680, -545],
+      [-80, 560, 220, 540], [700, 470, 900, 520], [-760, 60, -540, 80],
+    ];
+    for (const [x1, z1, x2, z2] of hedgeLines) {
+      const length = Math.hypot(x2 - x1, z2 - z1);
+      const count = Math.max(10, Math.ceil(length / 5.2));
+      for (let i = 0; i <= count; i++) {
+        const t = i / count;
+        shrubAt(
+          x1 + (x2 - x1) * t + rng.range(-2.2, 2.2),
+          z1 + (z2 - z1) * t + rng.range(-2.2, 2.2),
+          rng.range(0.46, 1.12),
+        );
+      }
+    }
+    for (let i = 0; i < 26; i++) {
+      const cx = rng.range(-920, 920);
+      const cz = rng.range(-920, 820);
+      for (let j = 0; j < 22; j++) {
+        const a = rng.range(0, TAU);
+        const rr = Math.sqrt(rng.next()) * rng.range(14, 45);
+        shrubAt(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, rng.range(0.35, 1.0));
+      }
+    }
+    this.shrubPlacements = shrubs;
+    this.shrubs = addShrubInstances(this.scene, this.mats, shrubs, 0x19ab3);
+
+    // Fallen timber and stumps among the surviving stands.
+    const deadwood = [];
+    for (let i = 0; i < placements.length; i += 10) {
+      const p = placements[i];
+      if (rng.chance(0.62)) deadwood.push({ x: p.x + rng.range(-3, 3), y: p.y, z: p.z + rng.range(-3, 3), rot: rng.range(0, TAU) });
+    }
+    for (let i = 0; i < 70; i++) {
+      const p = placements[Math.floor(rng.next() * placements.length)];
+      if (p) deadwood.push({ x: p.x + rng.range(-4, 4), y: p.y, z: p.z + rng.range(-4, 4), rot: rng.range(0, TAU) });
+    }
+    this.deadwood = addDeadwoodInstances(this.scene, this.mats, deadwood, 0xbadb01);
+
+    // Grass and reeds.
     const grass = [];
-    for (let i = 0; i < 4200; i++) {
-      const x = rng.range(-1000, 1000);
-      const z = rng.range(-1000, 900);
-      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 55) continue;
+    for (let i = 0; i < 9200; i++) {
+      const x = rng.range(-1010, 1010);
+      const z = rng.range(-1010, 920);
+      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 48) continue;
+      if (Math.abs(x - roadCenterX(z)) < 4.3 && z > -950 && z < 870) continue;
       grass.push({ x, y: terrainHeight(x, z) + 0.015, z });
+    }
+    for (let i = 0; i < 2600; i++) {
+      const x = rng.range(-950, 950);
+      const z = rng.range(-950, 850);
+      if (Math.hypot(x - WORLD.base.x, z - WORLD.base.z) < 48) continue;
+      grass.push({ x, y: terrainHeight(x, z) + 0.016, z });
     }
     this.grass = addGrassInstances(this.scene, this.mats, grass, 0x5511);
 
-    // stones and brick rubble
+    // Stones and brick rubble.
     const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x777265, roughness: 1, flatShading: true });
-    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 260);
+    const rockCount = 980;
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-    for (let i = 0; i < 260; i++) {
-      const x = rng.range(-1000, 1000);
-      const z = rng.range(-1000, 900);
+    for (let i = 0; i < rockCount; i++) {
+      const x = rng.range(-1010, 1010);
+      const z = rng.range(-1010, 920);
       dummy.position.set(x, terrainHeight(x, z) + 0.1, z);
-      const s = rng.range(0.25, 1.4);
+      const s = rng.range(0.22, 1.7);
       dummy.scale.set(s * rng.range(0.7, 1.5), s * rng.range(0.4, 0.8), s);
       dummy.rotation.set(rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU));
       dummy.updateMatrix();
@@ -759,6 +878,18 @@ export class World {
     rocks.instanceColor.needsUpdate = true;
     rocks.frustumCulled = false;
     this.scene.add(rocks);
+
+    const shadows = [];
+    for (const p of placements) {
+      shadows.push({ x: p.x, z: p.z, y: p.y, r: Math.max(1.7, p.scale * 2.5), rot: rng.range(0, TAU) });
+    }
+    for (const t of this.targets) {
+      shadows.push({ x: t.ground.x, z: t.ground.z, y: t.ground.y, r: Math.max(4, t.radius * 0.65), rot: 0 });
+    }
+    for (const ex of this.sceneryExclusions) {
+      shadows.push({ x: ex.x, z: ex.z, y: terrainHeight(ex.x, ex.z), r: Math.max(2.4, ex.r * 0.7), rot: 0 });
+    }
+    this.contactShadows = addContactShadows(this.scene, this.textures, shadows, 0x000000, 0.22);
   }
 
   buildFires() {
@@ -790,7 +921,7 @@ export class World {
       opacity: 0.9,
       color: 0x74644c,
     });
-    const count = 58;
+    const count = 96;
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
@@ -989,14 +1120,39 @@ export class World {
     }
   }
 
+  hasLineOfSight(from, to) {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const dy = to.y - from.y;
+    const horizontal = Math.hypot(dx, dz);
+    const steps = Math.max(4, Math.min(36, Math.ceil(horizontal / 18)));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const x = from.x + dx * t;
+      const z = from.z + dz * t;
+      const y = from.y + dy * t;
+      if (terrainHeight(x, z) + 1.6 > y) return false;
+    }
+    return true;
+  }
+
   updateAA(target, dt, game) {
     const drone = game.drone;
     const dist = this.targetDistance(target, drone);
     const radarAlive = this.radarAlive;
     const threat = game.progress?.threat ?? 1;
     const threatBoost = Math.max(0, threat - 1);
+    const weatherAA = game.weather?.aa ?? 1;
+    const evasion = drone?.evasion ?? 0;
+    const from = new THREE.Vector3(target.group.position.x, target.group.position.y + 2.0, target.group.position.z);
+    const hasLOS = this.hasLineOfSight(from, drone.position);
+    if (!hasLOS) {
+      target.ai.lock = Math.max(0, target.ai.lock - dt * 2.2);
+      target.ai.cooldown = Math.max(target.ai.cooldown, 0.35);
+      return;
+    }
     if (target.kind === 'zu23') {
-      const range = (radarAlive ? 445 : 340) * (1 + threatBoost * 0.35);
+      const range = (radarAlive ? 445 : 340) * (1 + threatBoost * 0.22) * weatherAA;
       if (dist > range) {
         target.ai.cooldown = Math.max(target.ai.cooldown, 0.6);
         return;
@@ -1017,7 +1173,7 @@ export class World {
         const from = new THREE.Vector3(0, 0.55, -2.5);
         target.gun.localToWorld(from);
         game.audio?.gunfire(drone.position.distanceTo(from), 1);
-        const accuracy = clamp(0.24 + (radarAlive ? 0.08 : 0) + threatBoost * 0.16 - dist / 3800, 0.08, 0.46);
+        const accuracy = clamp((0.16 + (radarAlive ? 0.06 : 0) + threatBoost * 0.09 - dist / 5200) * weatherAA * (1 - evasion * 0.48), 0.025, 0.30);
         for (let i = 0; i < 5; i++) {
           const spread = 2.0 + dist * 0.014;
           const to = drone.position.clone();
@@ -1029,12 +1185,12 @@ export class World {
         this.fx.muzzle(from, 0.9);
         game.aaWarningTimer = 0.9;
         if (Math.random() < accuracy) {
-          game.damageDrone(7 + Math.random() * 9, 'ZU-23', from);
+          game.damageDrone(4 + Math.random() * 6, 'ZU-23', from);
         }
-        target.ai.cooldown = ((radarAlive ? 1.35 : 1.9) + Math.random() * 0.9) * (1 - Math.min(0.22, threatBoost * 0.18));
+        target.ai.cooldown = ((radarAlive ? 1.7 : 2.2) + Math.random() * 0.9) * (1 - Math.min(0.18, threatBoost * 0.15));
       }
     } else if (target.kind === 'manpads') {
-      const range = (radarAlive ? 720 : 500) * (1 + threatBoost * 0.3);
+      const range = (radarAlive ? 720 : 520) * (1 + threatBoost * 0.22) * weatherAA;
       if (dist > range) {
         target.ai.lock = Math.max(0, target.ai.lock - dt * 1.5);
         target.ai.cooldown = Math.max(0, target.ai.cooldown - dt);
@@ -1044,12 +1200,13 @@ export class World {
       const dz = drone.position.z - target.group.position.z;
       const yaw = Math.atan2(-dx, -dz) - target.group.rotation.y;
       target.gunner.rotation.y = damp(target.gunner.rotation.y, yaw, 2.8, dt);
-      target.ai.lock += dt;
+      target.ai.lock += dt * (1.18 - evasion * 0.48);
       target.ai.cooldown = Math.max(0, target.ai.cooldown - dt);
-      if (target.ai.lock > Math.max(1.7, 2.8 - threatBoost * 0.8) && target.ai.cooldown <= 0) {
+      const lockGoal = Math.max(2.0, 3.2 - threatBoost * 0.6);
+      if (target.ai.lock > lockGoal && target.ai.cooldown <= 0 && game.missiles.length < 2) {
         game.enemyLaunchMissile(target);
         target.ai.lock = 0;
-        target.ai.cooldown = 9.5;
+        target.ai.cooldown = 10.5;
       }
     }
   }

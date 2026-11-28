@@ -961,7 +961,7 @@ export function createTreeGeometry(seed) {
       branch(end, newDir, length * rng.range(0.55, 0.74), radius * 0.58, depth - 1);
     }
   }
-  branch(new THREE.Vector3(0, 0, 0), up, 5.0, 0.3, 4);
+  branch(new THREE.Vector3(0, 0, 0), up, 5.0, 0.3, 3);
   const merged = mergeGeometries(geos);
   geos.forEach((g) => g.dispose());
   merged.computeBoundingSphere();
@@ -975,6 +975,7 @@ export function addTreeInstances(scene, mats, textures, placements, seed) {
   ];
   const dummy = new THREE.Object3D();
   const branchMeshes = [];
+  const color = new THREE.Color();
   variants.forEach((geo, vi) => {
     const list = placements.filter((_, i) => i % 3 === vi);
     const mesh = new THREE.InstancedMesh(geo, mats.woodDark, list.length);
@@ -984,8 +985,12 @@ export function addTreeInstances(scene, mats, textures, placements, seed) {
       dummy.scale.setScalar(p.scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
+      const shade = rng.range(0.72, 1.12);
+      color.setRGB(shade * rng.range(0.82, 1.03), shade * rng.range(0.78, 0.98), shade * rng.range(0.7, 0.92));
+      mesh.setColorAt(i, color);
     });
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.frustumCulled = false;
     scene.add(mesh);
     branchMeshes.push(mesh);
@@ -995,7 +1000,8 @@ export function addTreeInstances(scene, mats, textures, placements, seed) {
   plane.translate(0, 6.2, 0);
   const crossed = mergeGeometries([
     plane.clone(),
-    plane.clone().rotateY(Math.PI / 2),
+    plane.clone().rotateY(Math.PI / 3),
+    plane.clone().rotateY((Math.PI * 2) / 3),
   ]);
   plane.dispose();
   const twigMesh = new THREE.InstancedMesh(crossed, mats.twigs, placements.length);
@@ -1005,11 +1011,94 @@ export function addTreeInstances(scene, mats, textures, placements, seed) {
     dummy.scale.setScalar(p.scale * rng.range(0.78, 1.2));
     dummy.updateMatrix();
     twigMesh.setMatrixAt(i, dummy.matrix);
+    const shade = rng.range(0.72, 1.15);
+    color.setRGB(shade * rng.range(0.82, 1.02), shade * rng.range(0.8, 1.0), shade * rng.range(0.7, 0.92));
+    twigMesh.setColorAt(i, color);
   });
   twigMesh.instanceMatrix.needsUpdate = true;
+  if (twigMesh.instanceColor) twigMesh.instanceColor.needsUpdate = true;
   twigMesh.frustumCulled = false;
   scene.add(twigMesh);
   return { branches: branchMeshes, twigs: twigMesh, crossed };
+}
+
+export function addShrubInstances(scene, mats, placements, seed) {
+  const rng = makeRNG(seed);
+  const dummy = new THREE.Object3D();
+  const plane = new THREE.PlaneGeometry(3.4, 2.7);
+  plane.translate(0, 1.35, 0);
+  const crossed = mergeGeometries([
+    plane.clone(),
+    plane.clone().rotateY(Math.PI / 2),
+  ]);
+  plane.dispose();
+  const mesh = new THREE.InstancedMesh(crossed, mats.twigs, placements.length);
+  const color = new THREE.Color();
+  placements.forEach((p, i) => {
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, p.rot, 0);
+    dummy.scale.set(p.scale * rng.range(0.8, 1.2), p.scale * rng.range(0.7, 1.2), p.scale * rng.range(0.8, 1.2));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    const shade = rng.range(0.65, 1.05);
+    color.setRGB(shade * rng.range(0.8, 1.0), shade * rng.range(0.78, 0.98), shade * rng.range(0.68, 0.9));
+    mesh.setColorAt(i, color);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+export function addDeadwoodInstances(scene, mats, placements, seed) {
+  const rng = makeRNG(seed);
+  const geo = new THREE.CylinderGeometry(0.055, 0.12, 3.2, 5, 1, false);
+  geo.rotateZ(Math.PI / 2);
+  const mesh = new THREE.InstancedMesh(geo, mats.woodDark, placements.length);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i];
+    dummy.position.set(p.x, p.y + 0.13, p.z);
+    dummy.rotation.set(0, p.rot, rng.range(-0.12, 0.12));
+    dummy.scale.setScalar(rng.range(0.7, 1.45));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+export function addContactShadows(scene, textures, shadows, color = 0x000000, opacity = 0.28) {
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: textures.softShadow,
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, shadows.length);
+  const dummy = new THREE.Object3D();
+  shadows.forEach((s, i) => {
+    dummy.position.set(s.x, s.y + 0.06, s.z);
+    dummy.rotation.set(0, s.rot ?? 0, 0);
+    dummy.scale.set(s.r, 1, s.r * 0.82);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+  return mesh;
 }
 
 export function addGrassInstances(scene, mats, placements, seed) {
@@ -1020,14 +1109,19 @@ export function addGrassInstances(scene, mats, placements, seed) {
   plane.dispose();
   const mesh = new THREE.InstancedMesh(crossed, mats.grass, placements.length);
   const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
   placements.forEach((p, i) => {
     dummy.position.set(p.x, p.y, p.z);
     dummy.rotation.set(0, rng.range(0, TAU), 0);
     dummy.scale.set(rng.range(0.7, 1.7), rng.range(0.7, 1.5), rng.range(0.7, 1.5));
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
+    const shade = rng.range(0.65, 1.1);
+    color.setRGB(shade, shade * rng.range(0.88, 1.03), shade * rng.range(0.72, 0.92));
+    mesh.setColorAt(i, color);
   });
   mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.frustumCulled = false;
   scene.add(mesh);
   return mesh;

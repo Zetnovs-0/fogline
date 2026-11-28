@@ -17,6 +17,8 @@
       <div class="grain"></div>
       <div class="scanlines"></div>
       <div class="vignette"></div>
+      <div id="weather-grade"></div>
+      <div id="lightning-flash"></div>
     </div>
 
     <div id="loading">
@@ -69,6 +71,10 @@
           <span class="hud-label">AIRFRAME</span>
           <span class="hud-value" id="hud-drone-name">КУБ-БЛА</span>
         </div>
+        <div class="alt-block weather-hud-block">
+          <span class="hud-label">WX / SECTOR</span>
+          <span class="hud-value" id="hud-weather">DENSE FOG · 3°C</span>
+        </div>
       </div>
 
       <div id="reticle">
@@ -94,7 +100,7 @@
 
       <div id="warnings">
         <div id="warning-missile" class="warning hidden"><b>MISSILE INBOUND</b><span>PRESS X — FLARES</span></div>
-        <div id="warning-lock" class="warning hidden"><b>SAM LOCK</b><div class="lock-meter"><span></span></div></div>
+        <div id="warning-lock" class="warning hidden"><b>SAM LOCK</b><span>BREAK HARD — X FLARES</span><div class="lock-meter"><span></span></div></div>
         <div id="warning-aa" class="warning hidden"><b>AAA FIRE</b><span>BREAK ALTITUDE</span></div>
         <div id="warning-low" class="warning hidden"><b>TERRAIN</b><span>PULL UP</span></div>
         <div id="warning-abort" class="warning hidden"><b>ABORT</b><span>RETURNING TO CONTROL</span></div>
@@ -167,6 +173,7 @@
           <div><span>AVAILABLE</span><strong id="hangar-cash">2,600 ₽</strong></div>
           <div><span>SORTIES</span><strong id="hangar-sorties">0</strong></div>
           <div><span>THREAT</span><strong id="hangar-threat">×1.00</strong></div>
+          <div><span>WEATHER</span><strong id="hangar-weather">FOG</strong></div>
           <button id="btn-audio" class="text-btn" title="Toggle audio">AUDIO ON</button>
         </div>
       </header>

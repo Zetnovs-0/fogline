@@ -77,6 +77,12 @@ export function terrainHeight(x, z) {
   h += Math.sin(x * 0.0061 + z * 0.0024) * 1.15;
   h += Math.cos(z * 0.0048 - x * 0.0017) * 0.85;
   h += fbm2(x * 0.019 - 2.1, z * 0.019 + 4.8, 2) * 0.45;
+  // Broad ridges give the steppe relief, sight-line breaks and landmarks.
+  h += 8.2 * Math.exp(-(((x + 560) / 255) ** 2 + ((z - 210) / 410) ** 2));
+  h += 6.4 * Math.exp(-(((x - 615) / 280) ** 2 + ((z + 130) / 300) ** 2));
+  h += 4.8 * Math.exp(-(((x + 70) / 215) ** 2 + ((z - 330) / 200) ** 2));
+  h += 3.9 * Math.exp(-(((x - 330) / 180) ** 2 + ((z + 540) / 195) ** 2));
+  h += 5.2 * Math.exp(-(((x + 840) / 300) ** 2 + ((z + 420) / 280) ** 2));
   // The forward operating base sits on a graded, almost level pad.
   const baseDist = Math.hypot(x - 35, z - 690);
   const flatten = 1 - smoothstep(95, 235, baseDist);

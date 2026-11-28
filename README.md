@@ -48,10 +48,22 @@ Kamikaze airframes detonate on impact. Aim the nose at the target; the HUD targe
 
 Destroyed targets pay contract credits immediately. A target destroyed by a chain reaction or artillery also pays. Every sortie raises the sector threat: enemy air defence gets slightly more aggressive, and the payout multiplier increases. Progress is stored in `localStorage`.
 
+## Weather
+
+The sector rotates through five conditions, shown in the hangar header and the flight HUD:
+
+- **Dense fog** — heavy haze, reduced air-defence range.
+- **Wet snow** — whiteout ground cover, falling snow, very poor contrast.
+- **Cold rain** — dark wet terrain, rain streaks, lightning and thunder.
+- **Smoke haze** — copper sky, drifting ash, residual burning.
+- **Cold dawn** — long visibility, clearer light, and more effective enemy gunners.
+
+Weather changes the sky, fog, sun, ground, snow cover, puddles, particles, visibility and AA effectiveness. The forecast in the hangar is the condition for the next launch.
+
 ## Enemy behaviour
 
 - ZU-23 teams track and fire tracer bursts when the UAV enters their envelope.
-- MANPADS teams build a lock and launch heat-seeking missiles. Watch the **SAM LOCK** warning; use `X` to decoy missiles with flares.
+- MANPADS teams build a lock and launch heat-seeking missiles. Watch the **SAM LOCK** warning: a hard turn breaks the seeker, while `X` drops flares that decoy incoming missiles. A single hit is survivable; two are not. Missile range and accuracy fall in bad weather.
 - The P-18 search radar feeds the gun crews. Destroy it to degrade their accuracy and range.
 - Rifle squads and ATGM teams hear the drone, leave their positions and zig-zag toward cover. Infantry markers only appear at close range.
 - Fuel and ammunition sites chain-detonate and can destroy neighbouring targets.

@@ -308,6 +308,50 @@ export function createTextures(renderer) {
     }
   }, { alpha: true, clamp: true, anisotropy });
 
+  const snow = canvasTexture(64, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const grad = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(240,248,252,0.92)');
+    grad.addColorStop(1, 'rgba(215,231,238,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1.4;
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 3) {
+      ctx.beginPath();
+      ctx.moveTo(w / 2, h / 2);
+      ctx.lineTo(w / 2 + Math.cos(a) * w * 0.32, h / 2 + Math.sin(a) * h * 0.32);
+      ctx.stroke();
+    }
+  }, { alpha: true, clamp: true, anisotropy });
+
+  const snowGround = canvasTexture(256, (ctx, w, h) => {
+    ctx.fillStyle = '#cbd5d7';
+    ctx.fillRect(0, 0, w, h);
+    speckle(ctx, w, h, rng, 180, ['#e5ecec', '#bac6c8', '#edf2f1', '#aeb9ba'], 2, 18, 0.25);
+    speckle(ctx, w, h, rng, 700, ['#f7fbfb', '#b6c0c0', '#dce5e5'], 0.4, 2.0, 0.5);
+    // Patches where the frozen soil still shows through.
+    for (let i = 0; i < 18; i++) {
+      ctx.globalAlpha = rng.range(0.12, 0.36);
+      ctx.fillStyle = rng.chance(0.5) ? '#6d6652' : '#7d8175';
+      ctx.beginPath();
+      ctx.ellipse(rng.range(0, w), rng.range(0, h), rng.range(2, 12), rng.range(1, 7), rng.range(0, Math.PI), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }, { repeatX: 90, repeatY: 90, anisotropy });
+
+  const softShadow = canvasTexture(128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const grad = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    grad.addColorStop(0, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.25)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }, { alpha: true, clamp: true, anisotropy });
+
   const crater = canvasTexture(128, (ctx, w, h) => {
     const grad = ctx.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w * 0.5);
     grad.addColorStop(0, 'rgba(18,16,12,0.9)');
@@ -318,5 +362,5 @@ export function createTextures(renderer) {
     ctx.fillRect(0, 0, w, h);
   }, { alpha: true, clamp: true, anisotropy });
 
-  return { ground, asphalt, concrete, brick, metal, wood, sandbag, smoke, glow, flame, flare, twigs, grass, crater, anisotropy };
+  return { ground, asphalt, concrete, brick, metal, wood, sandbag, smoke, glow, flame, flare, twigs, grass, snow, snowGround, softShadow, crater, anisotropy };
 }

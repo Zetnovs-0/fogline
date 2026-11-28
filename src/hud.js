@@ -31,11 +31,11 @@ export class HUD {
       cameraMode: $('camera-mode'), loadoutTitle: $('loadout-title'), loadoutValue: $('loadout-value'),
       flares: $('flare-count'), arty: $('arty-count'), objective: $('objective-text'),
       flightHint: $('flight-hint'), flightHintText: $('flight-hint-text'), notices: $('notices'),
-      damageFlash: $('damage-flash'), staticOverlay: $('static-overlay'),
+      damageFlash: $('damage-flash'), staticOverlay: $('static-overlay'), lightningFlash: $('lightning-flash'),
       pauseBtn: $('btn-pause'), btnResume: $('btn-resume'), btnAbort: $('btn-abort'), btnMutePause: $('btn-mute-pause'),
       btnPause: $('btn-pause'), btnHangar: $('btn-hangar'), btnAction: $('btn-action'), btnLaunch: $('launch-btn'),
       btnAudio: $('btn-audio'), cards: $('drone-cards'), cash: $('hangar-cash'), sorties: $('hangar-sorties'),
-      hangarThreat: $('hangar-threat'), briefThreat: $('brief-threat-label'), threatFill: $('threat-fill'), threatCopy: $('threat-copy'),
+      hangarThreat: $('hangar-threat'), hangarWeather: $('hangar-weather'), hudWeather: $('hud-weather'), briefThreat: $('brief-threat-label'), threatFill: $('threat-fill'), threatCopy: $('threat-copy'),
       previewName: $('preview-name'), previewLatin: $('preview-latin'), previewRole: $('preview-role'), previewMaker: $('preview-maker'),
       previewIndex: $('preview-index'), specRole: $('spec-role'), specDesc: $('spec-desc'), specAbility: $('spec-ability'),
       specPrice: $('spec-price'), specSpeed: $('spec-speed'), specSpeedVal: $('spec-speed-val'),
@@ -160,6 +160,21 @@ export class HUD {
     const text = muted ? 'AUDIO OFF' : 'AUDIO ON';
     this.el.btnAudio.textContent = text;
     this.el.btnMutePause.textContent = text;
+  }
+
+  setWeather(weather) {
+    this.weather = weather;
+    for (const id of ['fog', 'snow', 'rain', 'smoke', 'dawn']) {
+      this.el.app.classList.remove(`weather-${id}`);
+    }
+    this.el.app.classList.add(`weather-${weather.id}`);
+    this.el.hangarWeather.textContent = weather.short;
+    this.el.hangarWeather.title = `${weather.name} · ${weather.temp} · ${weather.wind}`;
+    this.el.hudWeather.textContent = `${weather.name} · ${weather.temp}`;
+    if (this.el.lightningFlash) {
+      this.el.lightningFlash.style.transition = 'none';
+      this.el.lightningFlash.style.opacity = '0';
+    }
   }
 
   updateHangar(state, previewId) {
@@ -562,6 +577,18 @@ export class HUD {
   hideHint() {
     clearTimeout(this.hintTimeout);
     this.el.flightHint.classList.add('out', 'hidden');
+  }
+
+  flashLightning(strength = 0.35) {
+    const el = this.el.lightningFlash;
+    el.style.transition = 'none';
+    el.style.opacity = String(strength);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        el.style.transition = 'opacity 0.55s ease-out';
+        el.style.opacity = '0';
+      });
+    });
   }
 
   damage(amount = 10) {

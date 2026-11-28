@@ -259,6 +259,37 @@ export class AudioEngine {
     src.stop(t + 0.95);
   }
 
+  thunder(distance = 900) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const atten = clamp(1 - distance / 2200, 0.15, 1);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = 0.42;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(260, t);
+    f.frequency.exponentialRampToValueAtTime(55, t + 2.6);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.22 * atten, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 3.5);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(42, t);
+    osc.frequency.exponentialRampToValueAtTime(19, t + 1.2);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.16 * atten, t + 0.05);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+    osc.connect(og).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 1.7);
+  }
+
   artillery(distance = 500) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

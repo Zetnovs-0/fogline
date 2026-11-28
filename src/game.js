@@ -6,6 +6,7 @@ import { World } from './world.js';
 import { FX } from './fx.js';
 import { AudioEngine } from './audio.js';
 import { HUD } from './hud.js';
+import { WeatherSystem, weatherForSortie } from './weather.js';
 import {
   clamp, damp, distance2D, formatMoney, headingFromYaw, terrainHeight,
 } from './utils.js';
@@ -72,6 +73,9 @@ export class Game {
     this.textures = createTextures(this.renderer);
     this.materials = createMaterials(this.textures);
     this.progress = loadProgress();
+    this.nextWeather = weatherForSortie(this.progress.sorties);
+    this.weather = this.nextWeather;
+    this.weatherFx = null;
     this.previewId = this.progress.selected;
     this.mode = 'hangar';
     this.isFlying = false;
@@ -114,6 +118,7 @@ export class Game {
     this.damageSmokeAcc = 0;
     this.lastHitNotice = -10;
     this.ambientWarTimer = 5;
+    this.lightningTimer = 4;
     this.missileMat = new THREE.MeshStandardMaterial({ color: 0x4b4c43, roughness: 0.68, metalness: 0.45 });
     this.missileMat.userData.shared = true;
     this.missileDark = new THREE.MeshStandardMaterial({ color: 0x20221d, roughness: 0.8, metalness: 0.3 });
@@ -123,6 +128,7 @@ export class Game {
     this.flareMat.userData.shared = true;
 
     this.hud = new HUD();
+    this.hud.setWeather(this.weather);
     this.audio = new AudioEngine();
     this.audio.muted = this.progress.muted;
     this.hud.setAudio(this.progress.muted);
@@ -155,6 +161,10 @@ export class Game {
   }
 
   rebuildWorld() {
+    if (this.weatherFx) {
+      this.weatherFx.dispose();
+      this.weatherFx = null;
+    }
     if (this.fx) {
       this.fx.dispose();
       this.fx = null;
@@ -164,8 +174,10 @@ export class Game {
       this.world = null;
     }
     this.scene = new THREE.Scene();
-    this.fx = new FX(this.scene, this.textures, this.renderer, WORLD.fogDensity);
-    this.world = new World(this.scene, this.materials, this.textures, this.fx, this.audio);
+    this.renderer.toneMappingExposure = this.weather.exposure;
+    this.fx = new FX(this.scene, this.textures, this.renderer, this.weather.fogDensity);
+    this.world = new World(this.scene, this.materials, this.textures, this.fx, this.audio, this.weather);
+    this.weatherFx = new WeatherSystem(this.scene, this.weather, this.textures);
     this.hud.clearMarkers();
     this.hud.clearNotices();
     this.missiles = [];
@@ -416,6 +428,9 @@ export class Game {
     }
     this.ensureAudio();
     this.progress.selected = droneCfg.id;
+    this.weather = weatherForSortie(this.progress.sorties);
+    this.nextWeather = this.weather;
+    this.hud.setWeather(this.weather);
     this.save();
     this.hud.hideHint();
     this.hud.clearNotices();
@@ -436,6 +451,7 @@ export class Game {
     this.glitch = 0.3;
     this.aaWarningTimer = 0;
     this.ambientWarTimer = 4 + Math.random() * 5;
+    this.lightningTimer = 3 + Math.random() * 6;
     this.designatedId = null;
     this.sortie = {
       startCash: this.progress.cash,
@@ -473,6 +489,7 @@ export class Game {
       altitude: WORLD.startAltitude,
       signal: 1,
       lastAA: 0,
+      evasion: 0,
     };
     this.camera.position.set(WORLD.base.x + 24, this.world.basePos.y + 13, WORLD.base.z + 52);
     this.cameraLook.copy(this.drone.position);
@@ -507,7 +524,7 @@ export class Game {
     if (label !== this.lastLaunchLabel) {
       this.lastLaunchLabel = label;
       const sub = label === 'LINK' ? 'FEED HANDOVER / CAMERA FOLLOW ACTIVE' : `CATAPULT RELEASE / ${label}`;
-      this.hud.setLaunchSequence(label, sub, Math.min(100, (t / 3.35) * 100));
+      this.hud.setLaunchSequence(label, label === 'LINK' ? sub : `${sub} / ${this.weather.short}`, Math.min(100, (t / 3.35) * 100));
       if (label !== 'LINK') this.audio.beep(520 + (3 - Number(label)) * 85, 0.11, 0.035, 'square');
     } else {
       this.hud.setLaunchSequence(label, null, Math.min(100, (t / 3.35) * 100));
@@ -522,7 +539,7 @@ export class Game {
       this.hud.showHint(
         this.drone.cfg.id === 'orlan'
           ? 'A/D yaw · W/S pitch · SHIFT/CTRL throttle · F view · wheel zoom. Center a target and press SPACE to call artillery.'
-          : 'A/D yaw · W/S pitch · SHIFT/CTRL throttle · F view · X flares. Steer the nose into a target; the warhead fuses on impact.',
+          : 'A/D yaw · W/S pitch · SHIFT/CTRL throttle · F view · X flares. Hard turns and flares break missile locks. Steer the nose into a target; the warhead fuses on impact.',
         11000,
       );
       this.hud.notify('FEED LINK ESTABLISHED', `${this.drone.cfg.name} / ${this.drone.cfg.role.toUpperCase()}`, 'success', 4200);
@@ -590,6 +607,8 @@ export class Game {
     }
     drone.pitch = clamp(drone.pitch, -1.12, 1.02);
     drone.roll = damp(drone.roll, -yawInput * 0.52, 6.5, dt);
+    const evasionTarget = clamp(Math.abs(yawInput) * 0.68 + Math.abs(pitchInput) * 0.45 + (boost ? 0.08 : 0), 0, 1);
+    drone.evasion = damp(drone.evasion, evasionTarget, 4.5, dt);
 
     if (boost) drone.throttle += dt * 0.65;
     else if (brake) drone.throttle -= dt * 0.8;
@@ -849,16 +868,16 @@ export class Game {
       const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
       mesh.position.copy(pos);
       this.scene.add(mesh);
-      const flare = { pos, vel, life: 4.2, mesh, trail: 0 };
+      const flare = { pos, vel, life: 6.5, mesh, trail: 0 };
       this.flares.push(flare);
       created.push(flare);
     }
     let decoyed = 0;
     for (const missile of this.missiles) {
       if (missile.decoy) continue;
-      if (missile.pos.distanceTo(drone.position) < 700 && Math.random() < 0.88) {
+      if (missile.pos.distanceTo(drone.position) < 850 && Math.random() < 0.98) {
         missile.decoy = created[Math.floor(Math.random() * created.length)];
-        missile.decoyTimer = 2.8;
+        missile.decoyTimer = 5.8;
         decoyed++;
       }
     }
@@ -909,13 +928,15 @@ export class Game {
     }
     group.position.copy(pos);
     this.scene.add(group);
-    const vel = drone.position.clone().sub(pos).normalize().multiplyScalar(62);
+    const speed = this.weather?.missileSpeed ?? 58;
+    const vel = drone.position.clone().sub(pos).normalize().multiplyScalar(speed);
     this.missiles.push({
-      group, pos: group.position, vel, speed: 92, life: 13, decoy: null, decoyTimer: 0, trail: 0, target,
+      group, pos: group.position, vel, speed, turnRate: 0.8, seekerFov: 0.95, seekerLost: 0,
+      life: 11, decoy: null, decoyTimer: 0, trail: 0, target, evadedNotified: false,
     });
     this.fx.muzzle(pos, 1.4);
     this.audio.missileLaunch(this.camera.position.distanceTo(pos));
-    this.hud.notify('SAM LAUNCH', `${target.short} — MISSILE INBOUND. PRESS X FOR FLARES.`, 'warning', 5200);
+    this.hud.notify('SAM LAUNCH', `${target.short} — BREAK HARD. X FOR FLARES.`, 'warning', 5200);
     this.glitch = Math.max(this.glitch, 0.25);
   }
 
@@ -924,12 +945,18 @@ export class Game {
     for (let i = this.missiles.length - 1; i >= 0; i--) {
       const m = this.missiles[i];
       m.life -= dt;
+      if (m.decoy && m.decoyTimer <= 0) {
+        this.fx.explosion(m.pos.clone(), 0.45);
+        this.scene.remove(m.group);
+        disposeObject3D(m.group, false);
+        this.missiles.splice(i, 1);
+        this.hud.notify('MISSILE DECOYED', 'FLARE SIGNATURE CAPTURED', 'success', 2200);
+        continue;
+      }
       let targetPos = null;
       if (m.decoy && m.decoyTimer > 0) {
         m.decoyTimer -= dt;
         if (m.decoy.life > 0) targetPos = m.decoy.pos; else { m.decoy = null; }
-      } else {
-        m.decoy = null;
       }
       if (!targetPos && this.drone) targetPos = this.drone.position;
       if (targetPos) {
@@ -937,8 +964,23 @@ export class Game {
         const dist = this._v.length();
         if (dist > 0.001) {
           this._v.normalize();
-          this._v2.copy(m.vel).normalize().lerp(this._v, clamp(2.2 * dt, 0, 1)).normalize();
-          m.vel.copy(this._v2).multiplyScalar(m.speed);
+          const dir = this._v2.copy(m.vel).normalize();
+          const angle = dir.angleTo(this._v);
+          if (m.seekerLost > 0) {
+            m.seekerLost -= dt;
+          } else if (angle > m.seekerFov) {
+            m.seekerLost = 0.95;
+            if (!m.evadedNotified) {
+              m.evadedNotified = true;
+              this.hud.notify('MISSILE LOST LOCK', 'KEEP BREAKING — DO NOT FLY STRAIGHT', 'success', 2600);
+              this.audio.beep(740, 0.09, 0.035, 'triangle');
+            }
+          } else {
+            const maxTurn = m.turnRate * dt;
+            if (angle > maxTurn) dir.lerp(this._v, maxTurn / angle).normalize();
+            else dir.copy(this._v);
+            m.vel.copy(dir).multiplyScalar(m.speed);
+          }
         }
       }
       m.pos.addScaledVector(m.vel, dt);
@@ -955,7 +997,7 @@ export class Game {
       let hitDrone = false;
       if (m.decoy && m.decoyTimer > 0 && decoyDist < 4.0) {
         hit = true;
-      } else if (!m.decoy && distDrone < 7.0) {
+      } else if (!m.decoy && distDrone < 5.0) {
         hit = true;
         hitDrone = true;
       } else if (m.pos.y <= ground + 1.2) {
@@ -971,7 +1013,7 @@ export class Game {
         disposeObject3D(m.group, false);
         this.missiles.splice(i, 1);
         if (hitDrone && this.isFlying) {
-          this.damageDrone(105, 'MANPADS');
+          this.damageDrone(72, 'MANPADS');
           if (this.mode !== 'flight') break;
         } else if (m.decoy) {
           this.hud.notify('MISSILE DECOYED', 'FLARE SIGNATURE CAPTURED', 'success', 2500);
@@ -1148,6 +1190,7 @@ export class Game {
     this.progress.sorties += 1;
     this.progress.bestSortie = Math.max(this.progress.bestSortie, this.sortie?.earned ?? 0);
     this.progress.threat = clamp(1 + this.progress.sorties * 0.03, 1, 1.9);
+    this.nextWeather = weatherForSortie(this.progress.sorties);
     this.save();
     const kills = this.sortie?.kills ?? [];
     const shots = this.sortie?.shotsFired ?? 0;
@@ -1181,6 +1224,8 @@ export class Game {
   returnToHangar() {
     if (this.mode !== 'debrief') return;
     this.mode = 'hangar';
+    this.weather = this.nextWeather ?? weatherForSortie(this.progress.sorties);
+    this.hud.setWeather(this.weather);
     this.previewId = this.progress.selected;
     this.setPreviewModel(this.previewId);
     this.hud.showHangar();
@@ -1237,6 +1282,15 @@ export class Game {
   updateWorldAndEffects(dt) {
     if (this.world) this.world.update(dt, this.simTime, this);
     if (this.fx) this.fx.update(dt, this.camera, this.simTime);
+    if (this.weatherFx) this.weatherFx.update(dt, this.camera);
+    if (this.weather.id === 'rain') {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningTimer = 7 + Math.random() * 13;
+        this.hud.flashLightning(0.28 + Math.random() * 0.18);
+        this.audio.thunder(900 + Math.random() * 900);
+      }
+    }
   }
 
   // ------------------------------------------------------------------ HUD
